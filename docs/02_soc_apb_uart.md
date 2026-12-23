@@ -4,7 +4,7 @@
 
 A CPU fetches and executes instructions. Memory stores instructions and data. A bus transports address, control and data information between initiators and targets. A peripheral provides a specialized function such as UART, GPIO or a timer.
 
-An MCU integrates a processor core with memory and control-oriented peripherals. An SoC is a broader integration concept and may include application processors, memory controllers, interconnects, accelerators and many peripherals. The categories overlap.
+An MCU integrates a processor core with memory and control-oriented peripherals. SoC is a broader integration concept and may include application processors, memory controllers, interconnects, accelerators and many peripherals. The categories overlap.
 
 ## APB transfer
 
@@ -18,13 +18,13 @@ This design has no wait states and drives PREADY high. A production peripheral m
 
 ## Register map
 
-See the root README. TXDATA writes enqueue a byte. RXDATA reads dequeue a received byte. STATUS exposes FIFO and transmitter state. CTRL enables TX/RX. BAUDDIV configures the bit period in PCLK cycles.
+See the root README. TXDATA writes enqueue a byte. RXDATA reads return the current FIFO head and pop it at the completing APB access edge. STATUS exposes FIFO and transmitter state. CTRL enables TX/RX. BAUDDIV configures the bit period in PCLK cycles.
 
 ## UART 8-N-1
 
 UART is asynchronous serial communication. A frame contains one low start bit, eight data bits (least-significant bit first), and one high stop bit. Both ends must use sufficiently close baud rates.
 
-TX shifts the byte onto the TX pin. RX detects the start bit, samples near bit centers and reconstructs the byte. The RX pin is asynchronous to the local clock and should be synchronized before use.
+TX holds each frame bit for BAUDDIV PCLK cycles. RX synchronizes the external input, detects the low start level, checks it around the bit midpoint, then samples each data bit and the stop bit one bit period apart.
 
 ## Baud-rate calculation
 
@@ -32,4 +32,4 @@ If the system clock is f_clk and the divider is N clock cycles per bit:
 
 `baud = f_clk / N`
 
-For a 50 MHz clock and N=434, baud is about 115200. Divider quantization and clock tolerance create baud error; high-speed links may use oversampling and fractional dividers.
+For a 50 MHz clock and N=434, baud is approximately 115207. Divider quantization and clock tolerance create baud error; high-speed links may use oversampling and fractional dividers.
