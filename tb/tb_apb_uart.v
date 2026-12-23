@@ -9,13 +9,15 @@ module tb_apb_uart;
     reg [31:0] PWDATA = 32'd0;
     wire [31:0] PRDATA;
     wire PREADY, PSLVERR;
-    reg uart_rx = 1'b1;
+    reg uart_rx_external = 1'b1;
+    reg loopback_enable = 1'b0;
     wire uart_tx, irq;
+    wire uart_rx_line = loopback_enable ? uart_tx : uart_rx_external;
 
     apb_uart dut (
         .PCLK(PCLK), .PRESETn(PRESETn), .PSEL(PSEL), .PENABLE(PENABLE),
         .PWRITE(PWRITE), .PADDR(PADDR), .PWDATA(PWDATA), .PRDATA(PRDATA),
-        .PREADY(PREADY), .PSLVERR(PSLVERR), .uart_rx(uart_rx),
+        .PREADY(PREADY), .PSLVERR(PSLVERR), .uart_rx(uart_rx_line),
         .uart_tx(uart_tx), .irq(irq)
     );
 
@@ -35,25 +37,23 @@ module tb_apb_uart;
     end endtask
 
     reg [31:0] read_data;
-    integer i;
     initial begin
         $dumpfile("build/apb_uart.vcd");
         $dumpvars(0, tb_apb_uart);
         repeat (5) @(negedge PCLK);
         PRESETn=1;
+
         apb_read(12'h008, read_data);
         if (read_data[1:0] !== 2'b11) $fatal(1, "CTRL reset value incorrect");
 
-        // Configure a short bit period for a fast simulation.
+        // Use a short bit period to keep the test fast.
         apb_write(12'h00C, 32'd16);
         apb_write(12'h008, 32'd3);
-
-        // Send a byte into TX FIFO and verify serial frame bits.
+        loopback_enable = 1'b1;
         apb_write(12'h000, 32'h000000A5);
-        // Loop TX back to RX. The external wire is modeled continuously.
-        // In a board setup, connect uart_tx to uart_rx.
-        force dut.uart_rx = uart_tx;
-        repeat (2500) @(negedge PCLK);
+
+        // 8-N-1 frame takes about 10 * 16 PCLK cycles.
+        repeat (400) @(negedge PCLK);
         apb_read(12'h000, read_data);
         if (read_data[7:0] !== 8'hA5)
             $fatal(1, "Loopback mismatch: expected A5, got %02x", read_data[7:0]);
@@ -62,7 +62,6 @@ module tb_apb_uart;
         if (read_data[3] !== 1'b1)
             $fatal(1, "RX FIFO should be empty after reading received byte");
 
-        release dut.uart_rx;
         $display("PASS: APB UART loopback test completed");
         $finish;
     end
