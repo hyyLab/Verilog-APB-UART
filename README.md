@@ -1,104 +1,87 @@
-# APB-UART: Verilog RTL Design & Verification
+# APB UART Peripheral
 
-A compact, interview-oriented APB UART peripheral implemented in synthesizable Verilog-2001. The repository contains RTL, a self-checking testbench, simulation scripts and design notes.
+A Verilog implementation of an APB-connected UART peripheral, including memory-mapped configuration registers, serial transmit and receive logic, and FIFO-based buffering.
 
-## Scope
+## Overview
 
-- APB3-style peripheral interface with wait-state-free transfers.
-- UART 8-N-1 transmitter and receiver with programmable bit-period divider.
-- Independent synchronous TX/RX FIFOs.
-- Memory-mapped data, status, control and baud-divider registers.
-- End-to-end serial loopback testbench.
-- Learning notes for digital logic, SoC/APB, debugging and interview questions.
+The design integrates an APB slave interface with a UART controller. The APB interface provides software access to transmit data, receive data, status flags, control bits and baud-rate configuration. Independent transmit and receive FIFOs decouple bus accesses from serial communication.
 
-> Learning project: this is an RTL study and functional-simulation project. It is not silicon sign-off, formal verification or board-level FPGA validation. The RX pin is synchronized internally; a production design still needs CDC review, timing constraints and implementation-specific verification.
+### Main features
+
+- APB3-style slave interface with programmable control and status registers.
+- UART serial communication using the 8-N-1 frame format.
+- Configurable baud-rate divider.
+- Independent synchronous TX and RX FIFOs.
+- Two-stage synchronization for the asynchronous UART RX input.
+- Finite-state-machine-based transmit and receive controllers.
+- Functional testbench for APB register access and UART loopback.
 
 ## Architecture
 
 ```text
-             APB master (CPU / testbench)
-                         |
-                    APB interface
-                         |
-             +-----------v------------+
-             |      APB UART slave    |
-             | address decode/registers|
-             +------+------------+----+
-                    |            |
-                 TX FIFO      RX FIFO
-                    |            ^
-                 UART TX      UART RX
-                    |            ^
-                   tx            rx
-             +----------------------+
-             | PCLK / reset domain  |
-             +----------------------+
+             APB Master
+                 |
+          +------v-------+
+          |  APB Slave   |
+          | Register Map |
+          +---+-------+--+
+              |       |
+          TX FIFO   RX FIFO
+              |       ^
+          UART TX   UART RX
+              |       ^
+              +-- Serial --+
 ```
 
 ## Register map
 
-| Offset | Name | Access | Description |
+| Offset | Register | Access | Description |
 |---:|---|---|---|
-| 0x00 | TXDATA / RXDATA | W / R | Write one byte to TX FIFO; read and pop one byte from RX FIFO |
-| 0x04 | STATUS | R | bit 0 TX full, bit 1 TX empty, bit 2 RX full, bit 3 RX empty, bit 4 TX busy |
-| 0x08 | CTRL | R/W | bit 0 TX enable, bit 1 RX enable |
-| 0x0C | BAUDDIV | R/W | PCLK cycles per UART bit; values below 4 are clamped to 4 |
+| 0x00 | DATA | W / R | Write a byte to the TX FIFO; read and pop a byte from the RX FIFO |
+| 0x04 | STATUS | R | FIFO full/empty flags and transmitter busy status |
+| 0x08 | CTRL | R/W | bit 0: TX enable; bit 1: RX enable |
+| 0x0C | BAUDDIV | R/W | Number of PCLK cycles per UART bit; values below 4 are clamped to 4 |
 
-Reset values: CTRL=0x00000003, BAUDDIV=0x000001B2 (434). At 50 MHz, 434 cycles per bit gives approximately 115207 baud. Formula: baud = f_clk / BAUDDIV.
+Reset values: CTRL = 0x3, BAUDDIV = 434. For a 50 MHz PCLK, a divider of 434 gives a baud rate of approximately 115207 baud.
 
-## RTL files
+`baud rate = PCLK frequency / BAUDDIV`
 
-- `rtl/sync_fifo.v`: parameterized synchronous FIFO with first-word-fall-through read data.
-- `rtl/uart_tx.v`: 8-N-1 transmitter with its own bit-period counter.
-- `rtl/uart_rx.v`: synchronized 8-N-1 receiver; validates start bit at its midpoint.
-- `rtl/apb_uart.v`: APB register interface and peripheral integration.
-- `rtl/baud_tick.v`: standalone programmable tick-generator example for studying clock enables; the integrated UART uses local TX/RX bit timers.
-- `tb/tb_apb_uart.v`: self-checking APB and serial loopback testbench.
+## Repository structure
 
-## Run simulation
+- `rtl/sync_fifo.v` — parameterized synchronous FIFO.
+- `rtl/uart_tx.v` — UART transmitter.
+- `rtl/uart_rx.v` — UART receiver with input synchronizer.
+- `rtl/apb_uart.v` — APB interface, register bank and peripheral integration.
+- `rtl/baud_tick.v` — standalone baud tick generator.
+- `tb/tb_apb_uart.v` — APB and UART loopback testbench.
+- `docs/` — design notes, architecture explanations and verification scenarios.
+- `scripts/run_sim.sh` — command-line simulation script.
 
-Install Icarus Verilog and GTKWave, then from the repository root:
+## Simulation
+
+The project uses Icarus Verilog.
 
 ```bash
+sudo apt install iverilog gtkwave make
 make sim
+```
+
+To inspect waveforms:
+
+```bash
 make waves
 ```
 
-Or run manually:
+The testbench generates `build/apb_uart.vcd`, which can be opened with GTKWave.
 
-```bash
-mkdir -p build
-iverilog -g2012 -Wall -o build/tb_apb_uart.vvp rtl/*.v tb/tb_apb_uart.v
-vvp build/tb_apb_uart.vvp
-gtkwave build/apb_uart.vcd
-```
+## Design considerations
 
-Expected result: `PASS: APB UART loopback test completed`.
+- APB transfers use Setup and Access phases. This implementation keeps PREADY asserted and does not insert wait states.
+- The UART receiver synchronizes its asynchronous input before sampling serial data.
+- TX and RX FIFOs operate in the PCLK clock domain and are not asynchronous clock-domain-crossing FIFOs.
+- The baud divider should remain unchanged during an active serial frame.
+- Functional simulation does not replace synthesis checks, static timing analysis, CDC analysis or FPGA board validation.
 
-The code has been committed to the repository, but the simulation has not been run in this environment. Run `make sim` locally before claiming a passing simulation result.
+## Documentation
 
-## Suggested learning sequence
-
-1. Read `docs/01_digital_logic.md` for combinational logic, sequential logic and FSMs.
-2. Read `rtl/sync_fifo.v`; trace read/write pointers and full/empty logic.
-3. Read `rtl/uart_tx.v` and `rtl/uart_rx.v`; draw the FSM and bit timing.
-4. Read `rtl/apb_uart.v`; trace an APB write to TXDATA and an APB read from RXDATA.
-5. Run the testbench and inspect the waveform.
-6. Work through `docs/03_debug_scenarios.md` and explain root cause / fix aloud.
-
-## Engineering notes and limitations
-
-- APB transfers complete on a rising edge with PSEL, PENABLE and PREADY high. This implementation drives PREADY high and does not insert wait states.
-- The RX pin is asynchronous to PCLK. A two-flop synchronizer reduces metastability propagation probability; it does not eliminate metastability.
-- These are single-clock synchronous FIFOs, not asynchronous CDC FIFOs.
-- Keep BAUDDIV stable while a frame is in progress.
-- UART format is 8 data bits, no parity, one stop bit (8-N-1).
-- FIFO writes while full and reads while empty are rejected internally; software should inspect STATUS before accessing.
-- The simple IRQ output is a pulse for received data or framing error, not a programmable level interrupt controller.
-- Functional simulation does not prove timing closure, CDC correctness or FPGA pin/clock constraints.
-
-## Truthful interview project description
-
-"Studied and developed a Verilog APB-UART peripheral as an RTL learning and verification project. The design integrates APB-mapped control/status registers, UART 8-N-1 TX/RX state machines and synchronous FIFOs. I prepared a self-checking testbench for APB register access and serial loopback, and analyzed corner cases such as FIFO overflow/underflow, baud timing, reset behavior and asynchronous RX synchronization."
-
-Only describe simulation or hardware tests that you have personally run and observed.
+See the `docs/` directory for digital logic fundamentals, SoC and APB concepts, UART operation, common debugging scenarios, verification planning and design questions.
